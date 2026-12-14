@@ -15,7 +15,7 @@ const SHARED = {
   purchasingEmail: "PURCHASING@4ELEMENTSOILFIELD.COM",
   purchasingPhone: "(575) 988-5351",
   hrPhone: "(575) 988-5479",
-  applyCdl: "https://4elementsoilfield.dotshield.software/newapplication",
+  applyCdl: "/dot-cdl-application",
   applyNonCdl: "/non-dot-application",
   facebook: "https://www.facebook.com/share/19nn7uhkYe/?mibextid=wwXIfr",
   googleMaps:
@@ -300,7 +300,7 @@ const pages = [
             "Must be 21+ with a valid CDL and 2 years driving experience for driver roles. Competitive hourly wages DOE, paid vacation/sick/holidays, 401(k), and health benefits. Pre-employment drug screen and clean driving record required. Housing and per diem are not provided. Call Jeremiah Terrazas (575) 636-4652 or HR (575) 988-5479. CDL applications must be completed online (assistance available at the Derrick Rd office).",
           links: [
             { label: "Apply CDL Online", href: SHARED.applyCdl },
-            { label: "CDL JotForm", href: SHARED.applyCdl },
+            { label: "DOT/CDL Application", href: SHARED.applyCdl },
             { label: "Mechanic / Non-CDL Apply", href: SHARED.applyNonCdl },
             { label: "General Application", href: SHARED.applyNonCdl },
           ],

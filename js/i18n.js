@@ -103,7 +103,7 @@
     "Sales / Lifesaving Training Specialist": "Ventas / Especialista en capacitación de salvamento",
     "Purchasing / Business Development": "Compras / Desarrollo de negocios",
     "Apply CDL Online": "Solicitar CDL en línea",
-    "CDL JotForm": "Formulario CDL JotForm",
+    "DOT/CDL Application": "Solicitud DOT/CDL",
     "Mechanic / Non-CDL Apply": "Solicitud mecánica / sin CDL",
     "General Application": "Solicitud general",
     "Apply Online": "Solicitar en línea",
