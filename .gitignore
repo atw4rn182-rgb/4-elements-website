@@ -9,6 +9,7 @@ Desktop.ini
 *.log
 .env
 .env.*
+!.env.example
 
 # Node (if added later)
 node_modules/
@@ -30,4 +31,3 @@ scripts/_recover/
 scripts/*.exe
 
 .vercel
-.env*

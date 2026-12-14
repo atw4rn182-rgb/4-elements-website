@@ -16,7 +16,7 @@ const SHARED = {
   purchasingPhone: "(575) 988-5351",
   hrPhone: "(575) 988-5479",
   applyCdl: "https://4elementsoilfield.dotshield.software/newapplication",
-  applyNonCdl: "https://4elementsoilfield.dotshield.software/ndotapplication",
+  applyNonCdl: "/non-dot-application",
   facebook: "https://www.facebook.com/share/19nn7uhkYe/?mibextid=wwXIfr",
   googleMaps:
     "https://www.google.com/maps/place/4+Elements+Oilfield+Services/@32.3419442,-104.2506671,17z/data=!3m1!4b1!4m6!3m5!1s0x86e37f2cf47974fd:0xebc992b2e0812098!8m2!3d32.3419442!4d-104.2506671!16s%2Fg%2F11fll6gx_b",
@@ -90,10 +90,13 @@ function noteBlock(text) {
 
 function careersBlock({ status, details, links }) {
   const linkHtml = (links || [])
-    .map(
-      (l) =>
-        `              <a class="btn btn--outline" href="${esc(l.href)}" target="_blank" rel="noopener noreferrer">${esc(l.label)}</a>`
-    )
+    .map((l) => {
+      const external = /^https?:\/\//i.test(l.href);
+      const blank = external
+        ? ' target="_blank" rel="noopener noreferrer"'
+        : "";
+      return `              <a class="btn btn--outline" href="${esc(l.href)}"${blank}>${esc(l.label)}</a>`;
+    })
     .join("\n");
   return `<section class="page-section page-section--careers">
             <h2>Career Opportunities</h2>
