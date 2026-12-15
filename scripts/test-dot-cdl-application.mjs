@@ -210,8 +210,15 @@ async function main() {
   );
 
   const mod = await import(pathToFileURL(apiPath).href + `?t=${Date.now()}`);
-  const handler = mod.default;
-  assert("API handler exports default function", typeof handler === "function");
+  assert("API exports POST", typeof mod.POST === "function");
+  assert("API exports GET", typeof mod.GET === "function");
+  assert("API exports OPTIONS", typeof mod.OPTIONS === "function");
+  const handler = async (request) => {
+    const method = String(request.method || "GET").toUpperCase();
+    if (method === "OPTIONS") return mod.OPTIONS(request);
+    if (method === "POST") return mod.POST(request);
+    return mod.GET(request);
+  };
 
   const captured = [];
   const originalFetch = globalThis.fetch;

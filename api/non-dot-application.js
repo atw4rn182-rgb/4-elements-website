@@ -17,6 +17,7 @@ import { buildApplicationPdf } from "./_lib/application-pdf.js";
 
 export const config = {
   runtime: "nodejs",
+  maxDuration: 30,
 };
 
 const DEFAULT_TO = "leeann.terrazas@4elementsoilfield.com";
@@ -88,21 +89,21 @@ function todayLabel() {
   });
 }
 
-export default async function handler(request) {
-  if (request.method === "OPTIONS") {
-    return new Response(null, {
-      status: 204,
-      headers: {
-        Allow: "POST, OPTIONS",
-        "Cache-Control": "no-store",
-      },
-    });
-  }
+export async function OPTIONS() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      Allow: "POST, OPTIONS",
+      "Cache-Control": "no-store",
+    },
+  });
+}
 
-  if (request.method !== "POST") {
-    return json(405, { ok: false, error: "Method not allowed." });
-  }
+export async function GET() {
+  return json(405, { ok: false, error: "Method not allowed." });
+}
 
+export async function POST(request) {
   let form;
   try {
     form = await request.formData();
