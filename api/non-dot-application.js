@@ -388,14 +388,9 @@ export async function POST(request) {
     clean(process.env.APPLICATION_FROM_EMAIL, 200) ||
     "Four Elements Careers <onboarding@resend.dev>";
 
-  // TEMPORARY dual-recipient review only — remove immediately after final review tests.
-  const recipients = Array.from(
-    new Set([toEmail, "4wardwebdesigns@gmail.com"].filter(Boolean))
-  );
-
   const payload = {
     from: fromEmail,
-    to: recipients,
+    to: [toEmail],
     reply_to: email,
     subject,
     html,
