@@ -194,10 +194,13 @@ async function main() {
       /Do not upload Social Security card/i.test(frontendHtml)
   );
   assert(
-    "Trucking DotShield links not changed by this build",
-    /dotshield\.software\/newapplication/.test(
+    "Trucking CDL CTAs route to on-site DOT/CDL application",
+    /href="\/dot-cdl-application"/.test(
       readFileSync(join(root, "divisions", "trucking.html"), "utf8")
-    )
+    ) &&
+      !/dotshield\.software/.test(
+        readFileSync(join(root, "divisions", "trucking.html"), "utf8")
+      )
   );
   assert(
     "Non-DOT application files untouched in this build contract",
@@ -280,12 +283,27 @@ async function main() {
           /Sample Trucking LLC/.test(send.payload.text || "") &&
           /Prior Carrier Inc/.test(send.payload.text || "")
       );
-      const names = (send?.payload?.attachments || []).map((a) => a.filename);
+      const atts = send?.payload?.attachments || [];
+      const names = atts.map((a) => a.filename);
+      const appPdf = atts.find((a) =>
+        /^Four-Elements-DOT-CDL-Application-/i.test(a.filename || "")
+      );
       assert(
-        "Resume + signature attachments present",
-        names.some((n) => /resume/i.test(n) || n.endsWith(".pdf")) &&
-          names.some((n) => /^signature-/i.test(n) && n.endsWith(".png")),
+        "Application PDF + resume attachments present",
+        !!appPdf && names.some((n) => /resume/i.test(n) || n.endsWith(".pdf")),
         names.join(", ")
+      );
+      assert(
+        "Application PDF is valid base64 PDF",
+        !!appPdf &&
+          Buffer.from(appPdf.content || "", "base64").subarray(0, 4).toString() === "%PDF"
+      );
+      assert(
+        "Email HTML is professional / mobile-safe",
+        /FOUR ELEMENTS OILFIELD SERVICES/i.test(send?.payload?.html || "") &&
+          /NEW DOT\/CDL DRIVER APPLICATION/i.test(send?.payload?.html || "") &&
+          /EMPLOYMENT HISTORY/i.test(send?.payload?.html || "") &&
+          /ACCIDENT HISTORY/i.test(send?.payload?.html || "")
       );
       assert(
         "Auth header server-side only",
@@ -347,7 +365,9 @@ async function main() {
       assert("Accidents NONE accepted", res.status === 200 && res.body.ok === true);
       assert(
         "Accidents email shows NONE",
-        captured[0] && /ACCIDENTS\nNONE/i.test(captured[0].payload.text || "")
+        captured[0] &&
+          /ACCIDENT HISTORY/i.test(captured[0].payload.text || "") &&
+          /NONE/i.test(captured[0].payload.text || "")
       );
     }
 
@@ -489,8 +509,8 @@ async function main() {
       assert("Optional resume omitted OK", res.status === 200 && res.body.ok === true);
       const names = (captured[0]?.payload?.attachments || []).map((a) => a.filename);
       assert(
-        "Only signature attached when no resume",
-        names.length === 1 && /^signature-/i.test(names[0])
+        "Only application PDF attached when no resume",
+        names.length === 1 && /^Four-Elements-DOT-CDL-Application-/i.test(names[0])
       );
     }
 

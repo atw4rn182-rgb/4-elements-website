@@ -1,0 +1,21 @@
+{
+  "name": "4-elements",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "4 Elements Oilfield Services website",
+  "scripts": {
+    "test": "node scripts/test-non-dot-application.mjs && node scripts/test-dot-cdl-application.mjs",
+    "test:non-dot": "node scripts/test-non-dot-application.mjs",
+    "test:dot-cdl": "node scripts/test-dot-cdl-application.mjs",
+    "preview:application-email": "node scripts/preview-application-email-pdf.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/atw4rn182-rgb/4-elements-website.git"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "pdf-lib": "^1.17.1"
+  }
+}

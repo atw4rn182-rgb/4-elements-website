@@ -54,5 +54,13 @@
       "source": "/admin/:path*",
       "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }]
     }
-  ]
+  ],
+  "functions": {
+    "api/non-dot-application.js": {
+      "includeFiles": "{images/logo-hero-mark.png,api/_lib/assets/logo-hero-mark.png}"
+    },
+    "api/dot-cdl-application.js": {
+      "includeFiles": "{images/logo-hero-mark.png,api/_lib/assets/logo-hero-mark.png}"
+    }
+  }
 }

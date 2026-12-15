@@ -1,5 +1,5 @@
 /**
- * DOT/CDL driver employment application intake (Vercel Edge).
+ * DOT/CDL driver employment application intake (Vercel Node).
  * Secrets stay in environment variables — never returned to the browser.
  *
  * Required env (Vercel Production):
@@ -10,8 +10,15 @@
  * Content baseline: 49 CFR §391.21 (+ §391.23(i) rights notice).
  */
 
+import {
+  buildApplicationEmailHtml,
+  buildApplicationEmailText,
+  safeFilenamePart,
+} from "./_lib/email-format.js";
+import { buildApplicationPdf } from "./_lib/application-pdf.js";
+
 export const config = {
-  runtime: "edge",
+  runtime: "nodejs",
 };
 
 const DEFAULT_TO = "leeann.terrazas@4elementsoilfield.com";
@@ -65,36 +72,11 @@ function isEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
-function escapeHtml(value) {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function row(label, value) {
-  const display = value ? escapeHtml(value) : "—";
-  return `<tr><th style="text-align:left;padding:8px 12px;border-bottom:1px solid #ddd;vertical-align:top;width:32%;">${escapeHtml(
-    label
-  )}</th><td style="padding:8px 12px;border-bottom:1px solid #ddd;white-space:pre-wrap;">${display}</td></tr>`;
-}
-
 function extOf(name) {
   const m = String(name || "")
     .toLowerCase()
     .match(/(\.[a-z0-9]+)$/);
   return m ? m[1] : "";
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
 }
 
 function parseJsonArray(raw, maxItems) {
@@ -117,6 +99,14 @@ function normalizeSsn(value) {
 function formatList(items, formatter) {
   if (!items.length) return "NONE";
   return items.map((item, i) => formatter(item, i)).join("\n\n");
+}
+
+function todayLabel() {
+  return new Date().toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
 }
 
 export default async function handler(request) {
@@ -201,15 +191,22 @@ export default async function handler(request) {
   const ackSafetyHistory = form.get("ack_safety_history") === "yes";
   const ackCertify = form.get("ack_certify") === "yes";
 
-  const licensesRaw = clean(form.get("licenses_json"), MAX_TEXT.json);
-  const accidentsRaw = clean(form.get("accidents_json"), MAX_TEXT.json);
-  const violationsRaw = clean(form.get("violations_json"), MAX_TEXT.json);
-  const employersRaw = clean(form.get("employment_history_json"), MAX_TEXT.json);
-
-  const licensesParsed = parseJsonArray(licensesRaw, 6);
-  const accidentsParsed = parseJsonArray(accidentsRaw, 12);
-  const violationsParsed = parseJsonArray(violationsRaw, 12);
-  const employersParsed = parseJsonArray(employersRaw, 20);
+  const licensesParsed = parseJsonArray(
+    clean(form.get("licenses_json"), MAX_TEXT.json),
+    6
+  );
+  const accidentsParsed = parseJsonArray(
+    clean(form.get("accidents_json"), MAX_TEXT.json),
+    12
+  );
+  const violationsParsed = parseJsonArray(
+    clean(form.get("violations_json"), MAX_TEXT.json),
+    12
+  );
+  const employersParsed = parseJsonArray(
+    clean(form.get("employment_history_json"), MAX_TEXT.json),
+    20
+  );
 
   const missing = [];
   if (!firstName) missing.push("First name");
@@ -251,10 +248,7 @@ export default async function handler(request) {
     missing.push("Driver license information");
   } else {
     const badLicense = licensesParsed.some((L) => {
-      const stateL = clean(L?.state, 80);
-      const number = clean(L?.number, 80);
-      const expiration = clean(L?.expiration, 40);
-      return !stateL || !number || !expiration;
+      return !clean(L?.state, 80) || !clean(L?.number, 80) || !clean(L?.expiration, 40);
     });
     if (badLicense) missing.push("Complete license entries");
   }
@@ -392,31 +386,11 @@ export default async function handler(request) {
     });
   }
 
-  const attachments = [];
-  if (resumeMeta) {
-    const bytes = await resumeMeta.file.arrayBuffer();
-    attachments.push({
-      filename:
-        resumeMeta.name.replace(/[^\w.\- ()]+/g, "_").slice(0, 120) ||
-        `resume${resumeMeta.ext}`,
-      content: arrayBufferToBase64(bytes),
-    });
-  }
-
-  try {
-    const b64 = signatureData.replace(/^data:image\/png;base64,/, "");
-    attachments.push({
-      filename: `signature-${firstName}-${lastName}.png`.replace(/\s+/g, "-"),
-      content: b64,
-    });
-  } catch {
-    return json(400, { ok: false, error: "Invalid signature data." });
-  }
-
   const fullName = [firstName, middleName, lastName, suffix].filter(Boolean).join(" ");
   const addressLine = [street, street2, `${city}, ${state} ${postal}`, country]
     .filter(Boolean)
     .join("\n");
+  const applicationDate = todayLabel();
 
   const licensesText = formatList(
     licenses,
@@ -477,105 +451,241 @@ export default async function handler(request) {
     .filter(Boolean)
     .join("\n");
 
-  const subject = `New DOT/CDL Application — ${fullName} — ${position}`;
-  const html = `
-    <div style="font-family:Arial,sans-serif;font-size:14px;color:#122;line-height:1.45;">
-      <h2 style="margin:0 0 8px;">FOUR ELEMENTS DOT/CDL DRIVER EMPLOYMENT APPLICATION</h2>
-      <p style="margin:0 0 16px;color:#444;">Submitted via 4elementsoilfieldservices.com</p>
-      <p style="margin:0 0 16px;padding:10px 12px;background:#eef5ff;border-left:4px solid #0A2540;">
-        <strong>Note:</strong> This is a DOT/CDL driver application (49 CFR §391.21). Contains sensitive PII including SSN and date of birth — handle accordingly.
-      </p>
-      <table style="border-collapse:collapse;width:100%;max-width:800px;">
-        ${row("Applicant", fullName)}
-        ${row("Email", email)}
-        ${row("Phone", phone)}
-        ${row("Date of birth", dateOfBirth)}
-        ${row("Social Security Number", ssn)}
-        ${row("Current address", addressLine)}
-        ${row("Addresses (previous 3 years)", previousAddresses)}
-        ${row("Application type", applicationType)}
-        ${row("Position applied for", position)}
-        ${row("Date available", startDate)}
-        ${row("How heard about position", referral)}
-        ${row("Driver licenses", licensesText)}
-        ${row("Driving experience", experienceText)}
-        ${row("Accidents (3 years)", accidentsText)}
-        ${row("Traffic convictions/violations (3 years)", violationsText)}
-        ${row("License denial / suspension / revocation", licenseActionText)}
-        ${row("Employment history", employersText)}
-        ${row("Employment gaps", employmentGaps)}
-        ${row("Additional information", additionalInfo)}
-        ${row("English acknowledgment", "Yes")}
-        ${row("Work authorization / I-9 acknowledgment", "Yes")}
-        ${row("DOT drug testing acknowledgment", "Yes")}
-        ${row("Safety performance history notice & rights", "Acknowledged")}
-        ${row("§391.21(b)(12) certification", "Yes")}
-        ${row("Printed name", printedName)}
-        ${row("Signature date", signatureDate)}
-        ${row(
-          "Resume attached",
-          attachments.some((a) => !a.filename.startsWith("signature-")) ? "Yes" : "No (optional)"
-        )}
-      </table>
-      <p style="margin-top:18px;color:#666;font-size:12px;">Signature image is attached. Applicant IP is not included in this email.</p>
-    </div>
-  `;
+  const employerRows = [];
+  employers.forEach((E, i) => {
+    const n = i + 1;
+    employerRows.push(
+      { label: `Employer ${n} — Name`, value: E.name },
+      { label: `Employer ${n} — Phone`, value: E.phone },
+      { label: `Employer ${n} — Address`, value: E.address },
+      { label: `Employer ${n} — Position`, value: E.position },
+      { label: `Employer ${n} — From`, value: E.from },
+      { label: `Employer ${n} — To`, value: E.to },
+      { label: `Employer ${n} — Reason for leaving`, value: E.reason },
+      { label: `Employer ${n} — Operated CMV`, value: E.operated_cmv },
+      { label: `Employer ${n} — Subject to FMCSRs`, value: E.subject_fmcsr },
+      {
+        label: `Employer ${n} — Safety-sensitive / Part 40`,
+        value: E.safety_sensitive,
+      }
+    );
+  });
 
-  const text = [
-    "FOUR ELEMENTS DOT/CDL DRIVER EMPLOYMENT APPLICATION",
-    "",
-    `Applicant: ${fullName}`,
-    `Email: ${email}`,
-    `Phone: ${phone}`,
-    `DOB: ${dateOfBirth}`,
-    `SSN: ${ssn}`,
-    `Address: ${addressLine.replace(/\n/g, ", ")}`,
-    "",
-    "Previous addresses (3 years):",
-    previousAddresses,
-    "",
-    `Application type: ${applicationType}`,
-    `Position: ${position}`,
-    `Date available: ${startDate}`,
-    `Referral: ${referral || "—"}`,
-    "",
-    "LICENSES",
-    licensesText,
-    "",
-    "EXPERIENCE",
-    experienceText,
-    "",
-    "ACCIDENTS",
-    accidentsText,
-    "",
-    "VIOLATIONS",
-    violationsText,
-    "",
-    "LICENSE ACTIONS",
-    licenseActionText,
-    "",
-    "EMPLOYMENT HISTORY",
-    employersText,
-    "",
-    "EMPLOYMENT GAPS",
-    employmentGaps,
-    "",
-    "ADDITIONAL",
-    additionalInfo || "—",
-    "",
-    "Acknowledgments: English=Yes; Work auth=Yes; Drug test=Yes; Safety history notice=Yes; Certify=Yes",
-    `Printed name: ${printedName}`,
-    `Signature date: ${signatureDate}`,
-  ].join("\n");
+  const licenseRows = [];
+  licenses.forEach((L, i) => {
+    const n = i + 1;
+    licenseRows.push(
+      { label: `License ${n} — State/Authority`, value: L.state },
+      { label: `License ${n} — Number`, value: L.number },
+      { label: `License ${n} — Class/Type`, value: L.class_type },
+      { label: `License ${n} — Endorsements`, value: L.endorsements },
+      { label: `License ${n} — Expiration`, value: L.expiration }
+    );
+  });
+
+  const accidentRows = accidentsNone
+    ? [{ label: "Accident history (previous 3 years)", value: "NONE" }]
+    : accidents.flatMap((A, i) => {
+        const n = i + 1;
+        return [
+          { label: `Accident ${n} — Date`, value: A.date },
+          { label: `Accident ${n} — Nature`, value: A.nature },
+          { label: `Accident ${n} — Fatalities`, value: A.fatalities },
+          { label: `Accident ${n} — Injuries`, value: A.injuries },
+          { label: `Accident ${n} — Hazmat/chemical spill`, value: A.hazmat },
+        ];
+      });
+
+  const violationRows = violationsNone
+    ? [{ label: "Traffic convictions/violations (previous 3 years)", value: "NONE" }]
+    : violations.flatMap((V, i) => {
+        const n = i + 1;
+        return [
+          { label: `Violation ${n} — Date`, value: V.date },
+          { label: `Violation ${n} — Violation`, value: V.violation },
+          { label: `Violation ${n} — State`, value: V.state },
+          { label: `Violation ${n} — Penalty`, value: V.penalty },
+        ];
+      });
+
+  const sections = [
+    {
+      title: "APPLICANT INFORMATION",
+      rows: [
+        { label: "Full Legal Name", value: fullName },
+        { label: "First Name", value: firstName },
+        { label: "Middle Name", value: middleName },
+        { label: "Last Name", value: lastName },
+        { label: "Suffix", value: suffix },
+        { label: "Email", value: email },
+        { label: "Phone (Cell)", value: phone },
+        { label: "Date of Birth", value: dateOfBirth },
+        { label: "Social Security Number", value: ssn },
+        { label: "Current Street Address", value: street },
+        { label: "Street Address Line 2", value: street2 },
+        { label: "City", value: city },
+        { label: "State", value: state },
+        { label: "Postal / Zip Code", value: postal },
+        { label: "Country", value: country },
+        { label: "Current Address (combined)", value: addressLine },
+        { label: "Addresses for previous 3 years", value: previousAddresses },
+        { label: "Application Type", value: applicationType },
+        { label: "Position Applied For", value: position },
+        { label: "Date Available to Start", value: startDate },
+        { label: "How heard about position", value: referral },
+      ],
+    },
+    {
+      title: "DRIVER LICENSE INFORMATION",
+      rows: licenseRows,
+    },
+    {
+      title: "DRIVING EXPERIENCE",
+      rows: [
+        { label: "Straight Truck", value: expStraight },
+        { label: "Tractor / Semi-Trailer", value: expTractor },
+        { label: "Tanker", value: expTanker },
+        { label: "Other Trailer / Multiple Trailers", value: expOtherTrailer },
+        { label: "Other Equipment", value: expOtherEquip },
+        { label: "Additional experience details", value: expSummary },
+        { label: "Driving experience (combined)", value: experienceText },
+      ],
+    },
+    {
+      title: "ACCIDENT HISTORY",
+      rows: accidentRows,
+    },
+    {
+      title: "TRAFFIC VIOLATIONS",
+      rows: violationRows,
+    },
+    {
+      title: "LICENSE HISTORY",
+      rows: [
+        {
+          label: "License denial / suspension / revocation",
+          value: licenseActionText,
+        },
+      ],
+    },
+    {
+      title: "EMPLOYMENT HISTORY",
+      rows: [
+        ...employerRows,
+        { label: "Employment history (combined)", value: employersText },
+        { label: "Employment gaps", value: employmentGaps },
+      ],
+    },
+    {
+      title: "WORK AUTHORIZATION / ELIGIBILITY",
+      rows: [
+        { label: "English / bilingual acknowledgment", value: "Yes" },
+        { label: "Legal right to work / I-9 acknowledgment", value: "Yes" },
+        { label: "DOT drug testing acknowledgment", value: "Yes" },
+      ],
+    },
+    {
+      title: "ACKNOWLEDGMENTS / REQUIRED NOTICES",
+      rows: [
+        {
+          label: "Safety performance history notice & driver rights (§391.21(d) / §391.23(i))",
+          value: "Acknowledged",
+        },
+      ],
+    },
+    {
+      title: "RESUME / ADDITIONAL INFORMATION",
+      rows: [
+        {
+          label: "Resume attached",
+          value: resumeMeta ? "Yes" : "No (optional)",
+        },
+        { label: "Additional Information", value: additionalInfo },
+      ],
+    },
+    {
+      title: "CERTIFICATION & SIGNATURE",
+      rows: [
+        {
+          label: "§391.21(b)(12) certification",
+          value:
+            "Yes — This certifies that this application was completed by me, and that all entries on it and information in it are true and complete to the best of my knowledge.",
+        },
+        { label: "Printed Name", value: printedName },
+        { label: "Date", value: signatureDate || applicationDate },
+      ],
+    },
+  ];
+
+  const emailOpts = {
+    kind: "dot-cdl",
+    summary: {
+      applicant: fullName,
+      position,
+      phone,
+      email,
+      date: applicationDate,
+    },
+    note: "DOT/CDL driver application (49 CFR §391.21). Contains sensitive PII including SSN and date of birth — handle accordingly.",
+    sections,
+  };
+
+  const html = buildApplicationEmailHtml(emailOpts);
+  const text = buildApplicationEmailText(emailOpts);
+  const subject = `New DOT/CDL Application — ${fullName} — ${position}`;
+
+  let pdfBuffer;
+  try {
+    pdfBuffer = await buildApplicationPdf({
+      kind: "dot-cdl",
+      applicantName: fullName,
+      position,
+      applicationDate,
+      sections,
+      signaturePngBase64: signatureData,
+      printedName,
+      signatureDate: signatureDate || applicationDate,
+    });
+  } catch {
+    return json(500, {
+      ok: false,
+      error:
+        "We could not prepare your application package. Please try again or contact the office at (575) 941-3311.",
+      code: "PDF_GENERATION_FAILED",
+    });
+  }
+
+  const attachments = [
+    {
+      filename: `Four-Elements-DOT-CDL-Application-${safeFilenamePart(fullName)}.pdf`,
+      content: pdfBuffer.toString("base64"),
+      content_type: "application/pdf",
+    },
+  ];
+
+  if (resumeMeta) {
+    const bytes = Buffer.from(await resumeMeta.file.arrayBuffer());
+    attachments.push({
+      filename:
+        resumeMeta.name.replace(/[^\w.\- ()]+/g, "_").slice(0, 120) ||
+        `resume${resumeMeta.ext}`,
+      content: bytes.toString("base64"),
+    });
+  }
 
   const toEmail = clean(process.env.APPLICATION_TO_EMAIL, 200) || DEFAULT_TO;
   const fromEmail =
     clean(process.env.APPLICATION_FROM_EMAIL, 200) ||
     "Four Elements Careers <onboarding@resend.dev>";
 
+  // TEMPORARY dual-recipient review only — remove immediately after final review tests.
+  const recipients = Array.from(
+    new Set([toEmail, "4wardwebdesigns@gmail.com"].filter(Boolean))
+  );
+
   const payload = {
     from: fromEmail,
-    to: [toEmail],
+    to: recipients,
     reply_to: email,
     subject,
     html,

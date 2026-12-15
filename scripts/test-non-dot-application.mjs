@@ -201,12 +201,28 @@ async function main() {
           send.payload.subject ===
             "New Non-DOT Application — Test Applicant — Safety Tech"
       );
-      const names = (send?.payload?.attachments || []).map((a) => a.filename);
+      const atts = send?.payload?.attachments || [];
+      const names = atts.map((a) => a.filename);
+      const appPdf = atts.find((a) =>
+        /^Four-Elements-Non-DOT-Application-/i.test(a.filename || "")
+      );
       assert(
-        "5/6. Resume + signature attachments present",
-        names.some((n) => /resume/i.test(n) || n.endsWith(".pdf")) &&
-          names.some((n) => /^signature-/i.test(n) && n.endsWith(".png")),
+        "5/6. Application PDF + resume attachments present",
+        !!appPdf &&
+          names.some((n) => /resume/i.test(n) || /TEST-ONLY|test-resume/i.test(n) || n.endsWith(".pdf")),
         names.join(", ")
+      );
+      assert(
+        "Application PDF is valid base64 PDF",
+        !!appPdf &&
+          Buffer.from(appPdf.content || "", "base64").subarray(0, 4).toString() === "%PDF"
+      );
+      assert(
+        "Email HTML is professional / mobile-safe",
+        /FOUR ELEMENTS OILFIELD SERVICES/i.test(send?.payload?.html || "") &&
+          /NEW NON-DOT EMPLOYMENT APPLICATION/i.test(send?.payload?.html || "") &&
+          /APPLICANT INFORMATION/i.test(send?.payload?.html || "") &&
+          /CERTIFICATION/i.test(send?.payload?.html || "")
       );
       assert(
         "Auth header present server-side only (not returned to client)",

@@ -1,15 +1,22 @@
 /**
- * Non-DOT employment application intake (Vercel Edge).
+ * Non-DOT employment application intake (Vercel Node).
  * Secrets stay in environment variables — never returned to the browser.
  *
  * Required env (Vercel Production):
  *   RESEND_API_KEY
- *   APPLICATION_FROM_EMAIL  (verified Resend sender, e.g. applications@4elementsoilfieldservices.com)
+ *   APPLICATION_FROM_EMAIL
  *   APPLICATION_TO_EMAIL    (defaults to leeann.terrazas@4elementsoilfield.com)
  */
 
+import {
+  buildApplicationEmailHtml,
+  buildApplicationEmailText,
+  safeFilenamePart,
+} from "./_lib/email-format.js";
+import { buildApplicationPdf } from "./_lib/application-pdf.js";
+
 export const config = {
-  runtime: "edge",
+  runtime: "nodejs",
 };
 
 const DEFAULT_TO = "leeann.terrazas@4elementsoilfield.com";
@@ -66,21 +73,6 @@ function isEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
-function escapeHtml(value) {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function row(label, value) {
-  const display = value ? escapeHtml(value) : "—";
-  return `<tr><th style="text-align:left;padding:8px 12px;border-bottom:1px solid #ddd;vertical-align:top;width:32%;">${escapeHtml(
-    label
-  )}</th><td style="padding:8px 12px;border-bottom:1px solid #ddd;white-space:pre-wrap;">${display}</td></tr>`;
-}
-
 function extOf(name) {
   const m = String(name || "")
     .toLowerCase()
@@ -88,14 +80,12 @@ function extOf(name) {
   return m ? m[1] : "";
 }
 
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
+function todayLabel() {
+  return new Date().toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
 }
 
 export default async function handler(request) {
@@ -120,7 +110,6 @@ export default async function handler(request) {
     return json(400, { ok: false, error: "Invalid form submission." });
   }
 
-  // Honeypot — bots fill hidden fields; humans should leave blank.
   const honeypot = clean(form.get("company_website"), 200);
   if (honeypot) {
     return json(200, { ok: true });
@@ -219,7 +208,6 @@ export default async function handler(request) {
           error: "Resume must be a PDF or Word document (.pdf, .doc, .docx).",
         });
       }
-      // Some browsers send an empty MIME type; allow when the extension is valid.
       if (
         type &&
         type !== "application/octet-stream" &&
@@ -244,115 +232,169 @@ export default async function handler(request) {
     });
   }
 
-  const attachments = [];
-  if (resumeMeta) {
-    const bytes = await resumeMeta.file.arrayBuffer();
-    attachments.push({
-      filename:
-        resumeMeta.name.replace(/[^\w.\- ()]+/g, "_").slice(0, 120) ||
-        `resume${resumeMeta.ext}`,
-      content: arrayBufferToBase64(bytes),
-    });
-  }
-
-  // Signature PNG attachment
-  try {
-    const b64 = signatureData.replace(/^data:image\/png;base64,/, "");
-    attachments.push({
-      filename: `signature-${firstName}-${lastName}.png`.replace(/\s+/g, "-"),
-      content: b64,
-    });
-  } catch {
-    return json(400, { ok: false, error: "Invalid signature data." });
-  }
-
   const fullName = `${firstName} ${lastName}`.trim();
   const addressLine = [street, street2, `${city}, ${state} ${postal}`, country]
     .filter(Boolean)
     .join("\n");
+  const applicationDate = todayLabel();
 
+  const sections = [
+    {
+      title: "APPLICANT INFORMATION",
+      rows: [
+        { label: "First Name", value: firstName },
+        { label: "Last Name", value: lastName },
+        { label: "Email", value: email },
+        { label: "Phone", value: phone },
+        { label: "Street Address", value: street },
+        { label: "Street Address Line 2", value: street2 },
+        { label: "City", value: city },
+        { label: "State / Province", value: state },
+        { label: "Postal / Zip Code", value: postal },
+        { label: "Country", value: country },
+        { label: "Full Address", value: addressLine },
+      ],
+    },
+    {
+      title: "POSITION",
+      rows: [
+        { label: "Position Sought", value: position },
+        { label: "How heard about position", value: referral },
+        { label: "Desired Pay", value: `${desiredPay} (${payType})` },
+        { label: "Available Start Date", value: startDate },
+      ],
+    },
+    {
+      title: "EDUCATION & QUALIFICATIONS",
+      rows: [
+        { label: "Highest Level of Education", value: education },
+        {
+          label: "Relevant Experience / Skills / Training",
+          value: qualifications,
+        },
+      ],
+    },
+    {
+      title: "EMPLOYMENT HISTORY",
+      rows: [
+        { label: "Current Employer", value: employerCurrent },
+        { label: "Previous Employer 1", value: employerPrev1 },
+        { label: "Previous Employer 2", value: employerPrev2 },
+        { label: "Previous Employer 3", value: employerPrev3 },
+      ],
+    },
+    {
+      title: "REFERENCES",
+      rows: [{ label: "Personal / Professional Reference", value: referenceInfo }],
+    },
+    {
+      title: "ACKNOWLEDGMENTS",
+      rows: [
+        {
+          label: "English / bilingual acknowledgment",
+          value: "Yes",
+        },
+        {
+          label: "Legal right to work / I-9 acknowledgment",
+          value: "Yes",
+        },
+        { label: "Drug testing acknowledgment", value: "Yes" },
+        { label: "Background check acknowledgment", value: "Yes" },
+      ],
+    },
+    {
+      title: "RESUME / ADDITIONAL INFORMATION",
+      rows: [
+        {
+          label: "Resume attached",
+          value: resumeMeta ? "Yes" : "No (optional)",
+        },
+        { label: "Additional Information / Cover Letter", value: additionalInfo },
+      ],
+    },
+    {
+      title: "CERTIFICATION & SIGNATURE",
+      rows: [
+        {
+          label: "Application terms / certification",
+          value:
+            "Yes — I agree to the terms and conditions of this job application and certify that the information provided is true and complete to the best of my knowledge.",
+        },
+        { label: "Printed Name", value: printedName },
+        { label: "Date", value: applicationDate },
+      ],
+    },
+  ];
+
+  const emailOpts = {
+    kind: "non-dot",
+    summary: {
+      applicant: fullName,
+      position,
+      phone,
+      email,
+      date: applicationDate,
+    },
+    note: "This is a Non-DOT / Non-CDL application. Do not use for CDL driver hiring.",
+    sections,
+  };
+
+  const html = buildApplicationEmailHtml(emailOpts);
+  const text = buildApplicationEmailText(emailOpts);
   const subject = `New Non-DOT Application — ${fullName} — ${position}`;
-  const html = `
-    <div style="font-family:Arial,sans-serif;font-size:14px;color:#122;line-height:1.45;">
-      <h2 style="margin:0 0 8px;">FOUR ELEMENTS NON-DOT EMPLOYMENT APPLICATION</h2>
-      <p style="margin:0 0 16px;color:#444;">Submitted via 4elementsoilfieldservices.com</p>
-      <p style="margin:0 0 16px;padding:10px 12px;background:#fff4e8;border-left:4px solid #E36A2C;">
-        <strong>Note:</strong> This is a Non-DOT / Non-CDL application. Do not use for CDL driver hiring.
-      </p>
-      <table style="border-collapse:collapse;width:100%;max-width:760px;">
-        ${row("Applicant", fullName)}
-        ${row("Email", email)}
-        ${row("Phone", phone)}
-        ${row("Address", addressLine)}
-        ${row("Position sought", position)}
-        ${row("How heard about position", referral)}
-        ${row("Desired pay", `${desiredPay} (${payType})`)}
-        ${row("Available start date", startDate)}
-        ${row("Education", education)}
-        ${row("Experience / skills / training", qualifications)}
-        ${row("Current employer", employerCurrent)}
-        ${row("Previous employer 1", employerPrev1)}
-        ${row("Previous employer 2", employerPrev2)}
-        ${row("Previous employer 3", employerPrev3)}
-        ${row("Reference", referenceInfo)}
-        ${row("Additional information", additionalInfo)}
-        ${row("English / bilingual acknowledgment", "Yes")}
-        ${row("Legal right to work / I-9 acknowledgment", "Yes")}
-        ${row("Drug testing acknowledgment", "Yes")}
-        ${row("Background check acknowledgment", "Yes")}
-        ${row("Application terms agreement", "Yes")}
-        ${row("Printed name", printedName)}
-        ${row("Resume attached", attachments.some((a) => !a.filename.startsWith("signature-")) ? "Yes" : "No (optional)")}
-      </table>
-      <p style="margin-top:18px;color:#666;font-size:12px;">Signature image is attached. Applicant IP is not included in this email.</p>
-    </div>
-  `;
 
-  const text = [
-    "FOUR ELEMENTS NON-DOT EMPLOYMENT APPLICATION",
-    "",
-    `Applicant: ${fullName}`,
-    `Email: ${email}`,
-    `Phone: ${phone}`,
-    `Address: ${addressLine.replace(/\n/g, ", ")}`,
-    `Position: ${position}`,
-    `Referral: ${referral}`,
-    `Desired pay: ${desiredPay} (${payType})`,
-    `Start date: ${startDate}`,
-    `Education: ${education}`,
-    "",
-    "Qualifications:",
-    qualifications,
-    "",
-    "Current employer:",
-    employerCurrent,
-    "",
-    "Previous employer 1:",
-    employerPrev1 || "—",
-    "",
-    "Previous employer 2:",
-    employerPrev2 || "—",
-    "",
-    "Previous employer 3:",
-    employerPrev3 || "—",
-    "",
-    "Reference:",
-    referenceInfo,
-    "",
-    "Additional:",
-    additionalInfo || "—",
-    "",
-    "Acknowledgments: English=Yes; Work auth/I-9=Yes; Drug test=Yes; Background=Yes; Terms=Yes",
-    `Printed name: ${printedName}`,
-  ].join("\n");
+  let pdfBuffer;
+  try {
+    pdfBuffer = await buildApplicationPdf({
+      kind: "non-dot",
+      applicantName: fullName,
+      position,
+      applicationDate,
+      sections,
+      signaturePngBase64: signatureData,
+      printedName,
+      signatureDate: applicationDate,
+    });
+  } catch {
+    return json(500, {
+      ok: false,
+      error:
+        "We could not prepare your application package. Please try again or contact the office at (575) 941-3311.",
+      code: "PDF_GENERATION_FAILED",
+    });
+  }
+
+  const attachments = [
+    {
+      filename: `Four-Elements-Non-DOT-Application-${safeFilenamePart(fullName)}.pdf`,
+      content: pdfBuffer.toString("base64"),
+      content_type: "application/pdf",
+    },
+  ];
+
+  if (resumeMeta) {
+    const bytes = Buffer.from(await resumeMeta.file.arrayBuffer());
+    attachments.push({
+      filename:
+        resumeMeta.name.replace(/[^\w.\- ()]+/g, "_").slice(0, 120) ||
+        `resume${resumeMeta.ext}`,
+      content: bytes.toString("base64"),
+    });
+  }
 
   const toEmail = clean(process.env.APPLICATION_TO_EMAIL, 200) || DEFAULT_TO;
   const fromEmail =
-    clean(process.env.APPLICATION_FROM_EMAIL, 200) || "Four Elements Careers <onboarding@resend.dev>";
+    clean(process.env.APPLICATION_FROM_EMAIL, 200) ||
+    "Four Elements Careers <onboarding@resend.dev>";
+
+  // TEMPORARY dual-recipient review only — remove immediately after final review tests.
+  const recipients = Array.from(
+    new Set([toEmail, "4wardwebdesigns@gmail.com"].filter(Boolean))
+  );
 
   const payload = {
     from: fromEmail,
-    to: [toEmail],
+    to: recipients,
     reply_to: email,
     subject,
     html,
@@ -378,7 +420,6 @@ export default async function handler(request) {
   }
 
   if (!resendRes.ok) {
-    // Do not leak provider details to the browser.
     return json(502, {
       ok: false,
       error:
